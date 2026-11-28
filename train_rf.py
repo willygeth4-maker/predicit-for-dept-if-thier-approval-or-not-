@@ -1,80 +1,68 @@
 import joblib
+import numpy as np
 import pandas as pd
-from google.colab import files
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import accuracy_score, classification_report
+from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-# 1. Load dataset
-try:
-    df = pd.read_csv("dataset.csv")
-except FileNotFoundError:
-    print("Error: 'dataset.csv' not found. Please upload it to Colab first.")
-    df = None
+# 1. Create synthetic data in memory (no CSV file needed)
+rng = np.random.default_rng(42)
+n_samples = 500
 
-if df is not None:
-    # 2. Clean duplicates and select features
-    df = df.drop_duplicates()
+df = pd.DataFrame({
+    "Industry": rng.choice(["Financials", "Tech", "Healthcare", "Retail"], size=n_samples),
+    "Citizen": rng.choice(["ByBirth", "ByOtherMeans"], size=n_samples),
+    "Age": rng.integers(18, 70, size=n_samples),
+    "Income": rng.normal(55000, 20000, size=n_samples).clip(10000, 200000),
+    "Debt": rng.normal(12000, 8000, size=n_samples).clip(0, 100000),
+    "CreditScore": rng.integers(300, 850, size=n_samples),
+    "YearsEmployed": rng.integers(0, 35, size=n_samples),
+})
 
-    cols_to_drop = [c for c in ["ZipCode", "Gender", "Ethnicity"] if c in df.columns]
-    X = df.drop(columns=["Approved"] + cols_to_drop)
-    y = df["Approved"]
+# Synthetic target rule for testing
+score_signal = (
+    (df["CreditScore"] > 650).astype(int)
+    + (df["Income"] > 50000).astype(int)
+    - (df["Debt"] > 25000).astype(int)
+)
+df["Approved"] = (score_signal >= 1).astype(int)
 
-    if y.dtype == "object":
-        y = y.map({"Yes": 1, "No": 0, "Approved": 1, "Denied": 0, True: 1, False: 0}).fillna(y)
+# 2. Separate features and target
+X = df.drop(columns=["Approved"])
+y = df["Approved"]
 
-    categorical_cols = [c for c in ["Industry", "Citizen"] if c in X.columns]
-    numerical_cols = [c for c in X.columns if c not in categorical_cols]
+categorical_cols = ["Industry", "Citizen"]
+numerical_cols = [col for col in X.columns if col not in categorical_cols]
 
-    # 3. Preprocessing pipelines
-    numerical_transformer = Pipeline(steps=[
+# 3. Preprocessing + Random Forest pipeline
+preprocessor = ColumnTransformer([
+    ("num", Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler())
-    ])
-
-    categorical_transformer = Pipeline(steps=[
+        ("scaler", StandardScaler()),
+    ]), numerical_cols),
+    ("cat", Pipeline([
         ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False))
-    ])
+        ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+    ]), categorical_cols),
+])
 
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("num", numerical_transformer, numerical_cols),
-            ("cat", categorical_transformer, categorical_cols)
-        ],
-        remainder="drop"
-    )
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
 
-    # 4. Train/test split
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y,
-        test_size=0.2,
-        random_state=42,
-        stratify=y
-    )
+rf_pipeline = Pipeline([
+    ("preprocessor", preprocessor),
+    ("model", RandomForestClassifier(n_estimators=200, random_state=42)),
+])
 
-    # 5. Build and train Random Forest pipeline
-    rf_pipeline = Pipeline(steps=[
-        ("preprocessor", preprocessor),
-        ("model", RandomForestClassifier(n_estimators=200, random_state=42))
-    ])
+rf_pipeline.fit(X_train, y_train)
+preds = rf_pipeline.predict(X_test)
+print(f"Test Accuracy (on synthetic data): {accuracy_score(y_test, preds):.4f}")
 
-    rf_pipeline.fit(X_train, y_train)
-
-    # 6. Evaluate
-    y_pred = rf_pipeline.predict(X_test)
-    acc = accuracy_score(y_test, y_pred)
-    print(f"Random Forest Accuracy: {acc:.4f}\n")
-    print(classification_report(y_test, y_pred))
-
-    # 7. Export fitted preprocessor and full Random Forest pipeline
-    joblib.dump(rf_pipeline.named_steps["preprocessor"], "preprocessor.joblib")
-    joblib.dump(rf_pipeline, "model_pipeline.joblib")
-    print("Saved 'preprocessor.joblib' and 'model_pipeline.joblib'.")
-
-    files.download("preprocessor.joblib")
-    files.download("model_pipeline.joblib")
+# 4. Save trained pipeline
+joblib.dump(rf_pipeline, "model_pipeline.joblib")
+print("Saved 'model_pipeline.joblib'.")
