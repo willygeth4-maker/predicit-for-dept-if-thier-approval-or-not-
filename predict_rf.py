@@ -1,25 +1,25 @@
 import joblib
 import pandas as pd
 
-# Load saved Random Forest pipeline and preprocessor
-rf_pipeline = joblib.load("model_pipeline.joblib")
-preprocessor = joblib.load("preprocessor.joblib")
+MODEL_PATH = "model_pipeline.joblib"
+_pipeline = None
 
-# Load new records
-new_df = pd.read_csv("new_data.csv")
 
-# Drop non-feature columns if present
-for col in ["ZipCode", "Gender", "Ethnicity", "Approved"]:
-    if col in new_df.columns:
-        new_df = new_df.drop(columns=[col])
+def load_model():
+    global _pipeline
+    if _pipeline is None:
+        _pipeline = joblib.load(MODEL_PATH)
+    return _pipeline
 
-# Re-preprocess features only (if needed separately)
-X_new_processed = preprocessor.transform(new_df)
-print("Preprocessed feature matrix shape:", X_new_processed.shape)
 
-# Predict class and approval probability with Random Forest
-new_df["Predicted_Approved"] = rf_pipeline.predict(new_df)
-new_df["Approval_Probability"] = rf_pipeline.predict_proba(new_df)[:, 1]
+def predict_record(record: dict) -> dict:
+    pipe = load_model()
+    df_in = pd.DataFrame([record])
 
-new_df.to_csv("rf_predictions.csv", index=False)
-print("Saved predictions to 'rf_predictions.csv'.")
+    for col in ["ZipCode", "Gender", "Ethnicity", "Approved"]:
+        if col in df_in.columns:
+            df_in = df_in.drop(columns=[col])
+
+    pred = int(pipe.predict(df_in)[0])
+    prob = float(pipe.predict_proba(df_in)[0][1])
+    return {"approved": pred, "probability": prob}
